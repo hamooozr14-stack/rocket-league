@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>3D Rocket League JS</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #111; }
+  #score { position: absolute; top: 10px; left: 10px; color: white; font-family: Arial; font-size: 20px; }
+  #restart { position: absolute; top: 40px; left: 10px; padding: 5px 10px; font-size:16px; }
+</style>
+</head>
+<body>
+<div id="score">Player: 0 | AI: 0</div>
+<button id="restart">Restart</button>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cannon-es@0.21.0/dist/cannon-es.js"></script>
+<script>
+
+// --- Setup scene ---
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 20, 30);
+camera.lookAt(0,0,0);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// --- Physics ---
+const world = new CANNON.World();
+world.gravity.set(0, -9.82, 0);
+
+// --- Materials ---
+const groundMat = new CANNON.Material();
+const ballMat = new CANNON.Material();
+const carMat = new CANNON.Material();
+
+// --- Contact Material for bounce ---
+const contactMat = new CANNON.ContactMaterial(ballMat, groundMat, { friction:0.0, restitution:0.9 });
+world.addContactMaterial(contactMat);
+
+// --- Ground ---
+const groundGeo = new THREE.BoxGeometry(50, 1, 30);
+const groundMat3 = new THREE.MeshPhongMaterial({color:0x333333});
+const groundMesh = new THREE.Mesh(groundGeo, groundMat3);
+groundMesh.position.y = -0.5;
+scene.add(groundMesh);
+
+const groundBody = new CANNON.Body({ mass:0, shape: new CANNON.Box(new CANNON.Vec3(25,0.5,15)), material: groundMat });
+groundBody.position.copy(groundMesh.position);
+world.addBody(groundBody);
+
+// --- Lighting ---
+const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+scene.add(ambient);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(10, 30, 10);
+scene.add(dirLight);
+
+// --- Ball ---
+const ballGeo = new THREE.SphereGeometry(1,32,32);
+const ballMat3 = new THREE.MeshPhongMaterial({color:0xff8800});
+const ballMesh = new THREE.Mesh(ballGeo, ballMat3);
+scene.add(ballMesh);
+
+const ballBody = new CANNON.Body({ mass: 5, shape: new CANNON.Sphere(1), material: ballMat });
+ballBody.position.set(0,2,0);
+world.addBody(ballBody);
+
+// --- Car ---
+const carGeo = new THREE.BoxGeometry(2,1,3);
+const carMat3 = new THREE.MeshPhongMaterial({color:0x00ffff});
+const carMesh = new THREE.Mesh(carGeo, carMat3);
+scene.add(carMesh);
+
+const carBody = new CANNON.Body({ mass: 150, shape: new CANNON.Box(new CANNON.Vec3(1,0.5,1.5)), material: carMat });
+carBody.position.set(-10,1,0);
+world.addBody(carBody);
+
+// --- Arena Walls ---
+function addWall(x,y,z,w,h,d){
+  const wallGeo = new THREE.BoxGeometry(w,h,d);
+  const wallMat = new THREE.MeshPhongMaterial({color:0x444444});
+  const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+  wallMesh.position.set(x,y,z);
+  scene.add(wallMesh);
+  const wallBody = new CANNON.Body({ mass:0, shape:new CANNON.Box(new CANNON.Vec3(w/2,h/2,d/2)) });
+  wallBody.position.set(x,y,z);
+  world.addBody(wallBody);
+}
+addWall(0,5,-15,50,10,1); // back
+addWall(0,5,15,50,10,1); // front
+addWall(-25,5,0,1,10,30); // left
+addWall(25,5,0,1,10,30); // right
+
+// --- Controls ---
+let keys = {};
+document.addEventListener('keydown', e=>keys[e.key.toLowerCase()]=true);
+document.addEventListener('keyup', e=>keys[e.key.toLowerCase()]=false);
+
+function updateCarControls(){
+  const force = 50;
+  const turn = 0.03;
+  let forward = 0, rotate = 0;
+  if(keys['w']) forward=force;
+  if(keys['s']) forward=-force;
+  if(keys['a']) rotate=turn;
+  if(keys['d']) rotate=-turn;
+
+  // Rotate car
+  carBody.quaternion.setFromEuler(0, carBody.quaternion.toEuler().y + rotate, 0, "YZX");
+
+  // Move car
+  const quat = new CANNON.Quaternion();
+  quat.copy(carBody.quaternion);
+  const forwardVector = new CANNON.Vec3(0,0,1);
+  quat.vmult(forwardVector, forwardVector);
+  forwardVector.scale(forward, forwardVector);
+  carBody.velocity.x += forwardVector.x * 0.1;
+  carBody.velocity.z += forwardVector.z * 0.1;
+}
+
+// --- Score ---
+let playerScore = 0;
+let aiScore = 0;
+const scoreDiv = document.getElementById("score");
+
+// --- Restart ---
+document.getElementById("restart").addEventListener("click", ()=>{
+  playerScore=0;
+  aiScore=0;
+  carBody.position.set(-10,1,0);
+  carBody.velocity.set(0,0,0);
+  carBody.quaternion.set(0,0,0,1);
+  ballBody.position.set(0,2,0);
+  ballBody.velocity.set(0,0,0);
+});
+
+// --- Simple AI ---
+function updateAI(){
+  const dx = ballBody.position.x - 10;
+  const dz = ballBody.position.z;
+  let vx = dx*0.5;
+  let vz = dz*0.5;
+  aiCarBody.position.x = 10 + vx*0.01;
+  aiCarBody.position.z = 0 + vz*0.01;
+}
+
+// AI Car
+const aiCarGeo = new THREE.BoxGeometry(2,1,3);
+const aiCarMat3 = new THREE.MeshPhongMaterial({color:0xff0000});
+const aiCarMesh = new THREE.Mesh(aiCarGeo, aiCarMat3);
+scene.add(aiCarMesh);
+const aiCarBody = new CANNON.Body({ mass: 150, shape: new CANNON.Box(new CANNON.Vec3(1,0.5,1.5)), material: carMat });
+aiCarBody.position.set(10,1,0);
+world.addBody(aiCarBody);
+
+// --- Collision with ball ---
+function checkGoal(){
+  if(ballBody.position.x < -25){ aiScore++; ballBody.position.set(0,2,0); ballBody.velocity.set(0,0,0); }
+  if(ballBody.position.x > 25){ playerScore++; ballBody.position.set(0,2,0); ballBody.velocity.set(0,0,0); }
+  scoreDiv.innerHTML = `Player: ${playerScore} | AI: ${aiScore}`;
+}
+
+function collideCarBall(car, ball){
+  const diff = new CANNON.Vec3();
+  ball.position.vsub(car.position, diff);
+  const dist = diff.length();
+  const minDist = 2+1; // car radius + ball radius
+  if(dist < minDist){
+    diff.normalize();
+    diff.scale(20, diff);
+    ball.velocity.vadd(diff, ball.velocity);
+  }
+}
+
+// --- Animate ---
+function animate(){
+  requestAnimationFrame(animate);
+
+  updateCarControls();
+  collideCarBall(carBody, ballBody);
+  collideCarBall(aiCarBody, ballBody);
+  checkGoal();
+
+  // Physics step
+  world.step(1/60);
+
+  // Update meshes
+  carMesh.position.copy(carBody.position);
+  carMesh.quaternion.copy(carBody.quaternion);
+
+  aiCarMesh.position.copy(aiCarBody.position);
+  aiCarMesh.quaternion.copy(aiCarBody.quaternion);
+
+  ballMesh.position.copy(ballBody.position);
+  ballMesh.quaternion.copy(ballBody.quaternion);
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+</script>
+</body>
+</html>
